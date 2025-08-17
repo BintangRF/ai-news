@@ -1,0 +1,35 @@
+@import "tailwindcss";
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Orbitron:wght@500;700&display=swap");
+
+@theme {
+  /* 🎨 Warna */
+  --color-custom-ai-bg: #0a0a0f;
+  --color-custom-ai-surface: #11121a;
+  --color-custom-ai-text: #eaeaea;
+  --color-custom-ai-text-muted: #a0a0b2;
+  --color-custom-ai-accent: #00f5ff;
+  --color-custom-ai-accent-alt: #9d4edd;
+  --color-custom-ai-warning: #ffb800;
+
+  /* 🔤 Font */
+  --font-sans: "Inter", sans-serif;
+  --font-display: "Orbitron", sans-serif;
+
+  /* Animations */
+  --animate-spin-slow: spin 2s linear infinite;
+  --animate-spin-reverse: spin-reverse 3s linear infinite;
+  --animate-pulse-slow: pulse 2.5s ease-in-out infinite;
+
+  @keyframes spin-reverse {
+    from {
+      transform: rotate(360deg);
+    }
+    to {
+      transform: rotate(0deg);
+    }
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+}
