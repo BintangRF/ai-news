@@ -8,7 +8,7 @@ interface SectionTitleProps {
 
 export const SectionTitle = (props: Readonly<SectionTitleProps>) => {
   return (
-    <div className="flex w-full flex-col my-4 text-center">
+    <div className="flex w-full flex-col my-4">
       {props.preTitle && (
         <div className="text-3xl md:text-4xl font-display tracking-wide bg-gradient-to-r from-custom-ai-accent to-custom-ai-accent-alt bg-clip-text text-transparent">
           {props.preTitle}
@@ -22,9 +22,9 @@ export const SectionTitle = (props: Readonly<SectionTitleProps>) => {
       )}
 
       {props.children && (
-        <p className="max-w-2xl py-4 text-lg leading-normal lg:text-xl xl:text-xl">
+        <div className="text-justify w-full py-4 text-lg leading-normal lg:text-xl">
           {props.children}
-        </p>
+        </div>
       )}
     </div>
   );
