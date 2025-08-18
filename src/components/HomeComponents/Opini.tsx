@@ -49,11 +49,11 @@ export const Opini = () => {
                 </p>
                 <p className="text-custom-ai-text leading-relaxed flex-1">
                   <span className="text-custom-ai-accent-alt font-semibold mr-1">
-                    "
+                    &quot;
                   </span>
                   {item.quote}
                   <span className="text-custom-ai-accent-alt font-semibold">
-                    "
+                    &quot;
                   </span>
                 </p>
               </div>
