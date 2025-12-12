@@ -1,6 +1,6 @@
 // app/api/news/route.ts
-import axios from "axios";
 import { NextResponse } from "next/server";
+import { XMLParser } from "fast-xml-parser";
 
 type Article = {
   source: string;
@@ -11,134 +11,146 @@ type Article = {
   description: string | null;
 };
 
-const http = axios.create({
-  timeout: 8000, // 8s timeout biar nggak ngegantung
-  validateStatus: (s) => s >= 200 && s < 300, // anggap non-2xx = error
+const parser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: "@_",
+  isArray: (name, jpath, isLeafNode, isAttribute) => name === "item",
 });
 
-const toISO = (d: any): string | null => {
+const toISO = (d: string | undefined | null): string | null => {
   if (!d) return null;
   const dt = new Date(d);
   return isNaN(dt.getTime()) ? null : dt.toISOString();
 };
 
-const fetchNewsAPI = async (q: string): Promise<Article[]> => {
-  const key = process.env.NEWS_API_KEY;
-  if (!key) return [];
-  const { data } = await http.get("https://newsapi.org/v2/everything", {
-    params: { q, apiKey: key },
-  });
-  return (data?.articles ?? []).map((a: any) => ({
-    source: "NewsAPI",
-    title: a?.title ?? "",
-    url: a?.url ?? "",
-    publishedAt: toISO(a?.publishedAt),
-    image: a?.urlToImage ?? null,
-    description: a?.description ?? null,
-  }));
-};
+const parseRawHtmlNews = (html: string): Article | null => {
+  if (!html || typeof html !== "string") return null;
 
-const fetchGNews = async (): Promise<Article[]> => {
-  const { data } = await http.get(
-    `https://gnews.io/api/v4/search?q=artificial+intelligence&lang=en&country=us&apikey=${process.env.GNEWS_API_KEY}`
+  const normalized = html.replace(/\n/g, " ").trim();
+
+  const linkMatch = normalized.match(
+    /<a[^>]*href=(?:'|"|)([^"'>\s]+)(?:'|"|)[^>]*>(.*?)<\/a>/i
   );
-  return (data?.articles ?? []).map((a: any) => ({
-    source: "GNews",
-    title: a?.title ?? "",
-    url: a?.url ?? "",
-    publishedAt: toISO(a?.publishedAt),
-    image: a?.image ?? null,
-    description: a?.description ?? null,
-  }));
+  const sourceMatch = normalized.match(/<font[^>]*>(.*?)<\/font>/i);
+
+  if (!linkMatch) return null;
+
+  let title = linkMatch[2] ?? "";
+  title = title.replace(/<\/?[^>]+(>|$)/g, "").trim();
+
+  const url = linkMatch[1] ?? "";
+
+  const source =
+    sourceMatch?.[1]?.replace(/<\/?[^>]+(>|$)/g, "").trim() ?? "Unknown";
+
+  return {
+    source,
+    title,
+    url,
+    publishedAt: null,
+    image: null,
+    description: null,
+  };
 };
 
-const fetchNYTimes = async (q: string): Promise<Article[]> => {
-  const key = process.env.NYTIMES_API_KEY;
-  if (!key) return [];
-  const { data } = await http.get(
-    "https://api.nytimes.com/svc/search/v2/articlesearch.json",
-    { params: { q, "api-key": key } }
-  );
-  return (data?.response?.docs ?? []).map((a: any) => ({
-    source: "NY Times",
-    title: a?.headline?.main ?? "",
-    url: a?.web_url ?? "",
-    publishedAt: toISO(a?.pub_date),
-    image: a?.multimedia?.[0]?.url
-      ? `https://www.nytimes.com/${a.multimedia[0].url}`
-      : null,
-    description: a?.abstract ?? null,
-  }));
-};
+const fetchGoogleNewsRSS = async (q: string): Promise<Article[]> => {
+  const query = encodeURIComponent(q || "artificial intelligence");
+  const rssUrl = `https://news.google.com/rss/search?q=${query}&hl=en-US&gl=US&ceid=US:en`;
 
-const dedupe = (items: Article[]): Article[] => {
-  const seen = new Set<string>();
-  return items.filter((a) => {
-    const key = a.url || `${a.source}:${a.title}`;
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
+  const res = await fetch(rssUrl, { cache: "no-store" });
+  if (!res.ok) return [];
+
+  const xml = await res.text();
+  const data = parser.parse(xml);
+  const items = data?.rss?.channel?.item ?? [];
+
+  const arr = Array.isArray(items) ? items : [items];
+
+  return arr.map((item: any) => {
+    let title: any = item?.title ?? "";
+    if (title && typeof title === "object") {
+      title = title["#text"] ?? JSON.stringify(title);
+    }
+    title = String(title).trim();
+
+    let desc: any = item?.description ?? null;
+    if (desc && typeof desc === "object") {
+      desc = desc["#text"] ?? JSON.stringify(desc);
+    }
+    if (typeof desc === "string") desc = desc.trim();
+
+    let source: any = item?.source ?? "Google News";
+    if (source && typeof source === "object") {
+      source = source["#text"] ?? JSON.stringify(source);
+    }
+    source = String(source).trim();
+
+    return {
+      source,
+      title,
+      url: item?.link ?? "",
+      publishedAt: toISO(item?.pubDate),
+      image: null,
+      description: desc,
+    } as Article;
   });
 };
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const q = searchParams.get("q") || "artificial intelligence";
+  const q = (searchParams.get("q") || "artificial intelligence").trim();
+  const raw = searchParams.get("raw");
 
-  const errors: { source: string; message: string }[] = [];
+  try {
+    let articles: Article[] = [];
 
-  const tasks = [
-    ["NewsAPI", () => fetchNewsAPI(q)],
-    ["GNews", () => fetchGNews()],
-    ["NY Times", () => fetchNYTimes(q)],
-  ] as const;
+    if (raw) {
+      const decoded = decodeURIComponent(raw);
+      const parsed = parseRawHtmlNews(decoded);
+      if (parsed) articles.push(parsed);
+      else
+        return NextResponse.json(
+          {
+            articles: [],
+            errors: [{ source: "raw", message: "Failed to parse raw HTML" }],
+          },
+          { status: 400 }
+        );
 
-  const results = await Promise.allSettled(
-    tasks.map(async ([name, fn]) => {
-      try {
-        return await fn();
-      } catch (e: any) {
-        // Kumpulkan error per-sumber, jangan lempar ke atas
-        errors.push({
-          source: name,
-          message: e?.response?.data?.message || e?.message || "Unknown error",
-        });
-        return [];
-      }
-    })
-  );
+      return NextResponse.json({ articles, errors: [] });
+    }
 
-  // Gabungkan hanya yang fulfilled (dan tidak melempar)
-  const articles = results
-    .map((r) => (r.status === "fulfilled" ? r.value : []))
-    .flat();
+    const fetched = await fetchGoogleNewsRSS(q);
 
-  const normalized = dedupe(
-    articles
-      // buang entri tanpa URL atau judul
-      .filter((a) => a?.url && a?.title)
-      // sort terbaru dulu (null di belakang)
+    articles = fetched
+      .filter((a) => a.title && a.url)
       .sort((a, b) => {
         if (!a.publishedAt && !b.publishedAt) return 0;
         if (!a.publishedAt) return 1;
         if (!b.publishedAt) return -1;
         return b.publishedAt.localeCompare(a.publishedAt);
-      })
-  );
+      });
 
-  if (normalized.length === 0) {
-    // Semua sumber gagal atau kosong → balas 502 + detail error
+    if (!articles.length) {
+      return NextResponse.json(
+        {
+          articles: [],
+          errors: [{ source: "Google News RSS", message: "No items" }],
+        },
+        { status: 502 }
+      );
+    }
+
+    return NextResponse.json({ articles, errors: [] });
+  } catch (err: any) {
     return NextResponse.json(
       {
         articles: [],
-        errors: errors.length
-          ? errors
-          : [{ source: "all", message: "No data" }],
+        errors: [
+          { source: "server", message: err?.message ?? "Unknown error" },
+        ],
       },
       { status: 502 }
     );
   }
-
-  // Partial success (atau full success) → selalu 200, kirim juga error per-sumber kalau ada
-  return NextResponse.json({ articles: normalized, errors });
 }
